@@ -1,7 +1,7 @@
 import {appSchema, tableSchema} from '@nozbe/watermelondb';
 
 export default appSchema({
-  version: 1,
+  version: 3, // Incremented for compound index optimization
   tables: [
     tableSchema({
       name: 'messages',
@@ -10,7 +10,8 @@ export default appSchema({
         {name: 'sender_id', type: 'string'},
         {name: 'conversation_id', type: 'string', isIndexed: true},
         {name: 'is_sent', type: 'boolean'},
-        {name: 'created_at', type: 'number'},
+        // Index on created_at is critical for sorting/pagination performance
+        {name: 'created_at', type: 'number', isIndexed: true},
         {name: 'updated_at', type: 'number'},
       ],
     }),

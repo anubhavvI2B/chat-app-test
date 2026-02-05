@@ -1,8 +1,7 @@
-import React, {useState, useRef, useEffect, useCallback} from 'react';
+import React, {useState, useRef, useEffect, useCallback, memo, useMemo} from 'react';
 import {
   View,
   Text,
-  FlatList,
   TextInput,
   TouchableOpacity,
   KeyboardAvoidingView,
@@ -11,12 +10,13 @@ import {
   TouchableWithoutFeedback,
   ActivityIndicator,
 } from 'react-native';
+import {FlashList, FlashListRef} from '@shopify/flash-list';
 import {SafeAreaView} from 'react-native-safe-area-context';
 
 import {styles} from './ChatScreenGroup.styles';
 import database from '../index';
 import Message from '../models/Message';
-import {usePaginatedMessages, INITIAL_BATCH_SIZE, LOAD_MORE_BATCH_SIZE} from '../hooks';
+import {usePaginatedMessages} from '../hooks';
 
 // Constants
 const CURRENT_USER_ID = 'user1';
@@ -29,6 +29,132 @@ const SENDER_COLORS: {[key: string]: string} = {
   user4: '#FFD93D', // Yellow
   user5: '#C9B1FF', // Purple
 };
+
+// Sender names mapping
+const SENDER_NAMES: {[key: string]: string} = {
+  user1: 'You',
+  user2: 'Alice',
+  user3: 'Bob',
+  user4: 'Charlie',
+  user5: 'Diana',
+};
+
+// ============================================
+// Helper functions (outside component to avoid recreation)
+// ============================================
+
+const formatTime = (date: Date): string => {
+  return date.toLocaleTimeString('en-US', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: true,
+  });
+};
+
+const formatDate = (date: Date): string => {
+  const today = new Date();
+  const yesterday = new Date(today);
+  yesterday.setDate(yesterday.getDate() - 1);
+
+  if (date.toDateString() === today.toDateString()) {
+    return 'Today';
+  } else if (date.toDateString() === yesterday.toDateString()) {
+    return 'Yesterday';
+  }
+  return date.toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  });
+};
+
+const getSenderName = (senderId: string): string => {
+  return SENDER_NAMES[senderId] || senderId;
+};
+
+const getSenderColor = (senderId: string): string => {
+  return SENDER_COLORS[senderId] || '#8696A0';
+};
+
+// ============================================
+// Memoized Message Item Component for Group Chat
+// Uses primitive props for better memoization
+// ============================================
+
+interface GroupMessageItemProps {
+  id: string;
+  content: string;
+  senderId: string;
+  createdAt: number;
+  isSent: boolean;
+  isMe: boolean;
+  showDateSeparator: boolean;
+}
+
+const GroupMessageItem = memo(
+  ({content, senderId, createdAt, isSent, isMe, showDateSeparator}: GroupMessageItemProps) => {
+    const date = useMemo(() => new Date(createdAt), [createdAt]);
+    const senderColor = getSenderColor(senderId);
+
+    return (
+      <View>
+        {showDateSeparator && (
+          <View style={styles.dateSeparator}>
+            <Text style={styles.dateSeparatorText}>{formatDate(date)}</Text>
+          </View>
+        )}
+        <View
+          style={[
+            styles.messageContainer,
+            isMe ? styles.myMessageContainer : styles.theirMessageContainer,
+          ]}>
+          <View
+            style={[
+              styles.messageBubble,
+              isMe ? styles.myMessageBubble : styles.theirMessageBubble,
+            ]}>
+            {/* Show sender name for other users in group */}
+            {!isMe && (
+              <Text style={[styles.senderName, {color: senderColor}]}>
+                {getSenderName(senderId)}
+              </Text>
+            )}
+            <Text
+              style={[
+                styles.messageText,
+                isMe ? styles.myMessageText : styles.theirMessageText,
+              ]}>
+              {content}
+            </Text>
+            <View style={styles.messageFooter}>
+              <Text
+                style={[styles.timeText, isMe ? styles.myTimeText : styles.theirTimeText]}>
+                {formatTime(date)}
+              </Text>
+              {isMe && (
+                <Text style={styles.checkmarks}>{isSent ? '✓✓' : '✓'}</Text>
+              )}
+            </View>
+          </View>
+        </View>
+      </View>
+    );
+  },
+  // Custom comparison - only re-render if these specific props change
+  (prevProps, nextProps) => {
+    return (
+      prevProps.id === nextProps.id &&
+      prevProps.content === nextProps.content &&
+      prevProps.senderId === nextProps.senderId &&
+      prevProps.createdAt === nextProps.createdAt &&
+      prevProps.isSent === nextProps.isSent &&
+      prevProps.isMe === nextProps.isMe &&
+      prevProps.showDateSeparator === nextProps.showDateSeparator
+    );
+  },
+);
+
+GroupMessageItem.displayName = 'GroupMessageItem';
 
 // Performance tracking interface
 interface PerformanceStats {
@@ -53,7 +179,7 @@ const ChatScreenGroup = ({
   onBack,
 }: ChatScreenGroupProps) => {
   const [inputText, setInputText] = useState('');
-  const flatListRef = useRef<FlatList>(null);
+  const flashListRef = useRef<FlashListRef<Message>>(null);
   const renderStartTime = useRef<number>(0);
   const hasLoggedFirstRender = useRef(false);
 
@@ -87,12 +213,24 @@ const ChatScreenGroup = ({
     totalMessageCount,
   } = usePaginatedMessages(conversationId, handleInitialLoad);
 
-  // Handle loading more messages when scrolling toward older messages
-  const handleEndReached = useCallback(() => {
-    if (!paginationState.isLoadingMore && paginationState.hasMoreMessages) {
-      loadMoreMessages();
+  // FlashList v2: Reverse messages for chat (newest at bottom)
+  const reversedMessages = useMemo(() => {
+    return [...messages].reverse();
+  }, [messages]);
+
+  // Store refs for stable callbacks
+  const paginationStateRef = useRef(paginationState);
+  paginationStateRef.current = paginationState;
+  const loadMoreMessagesRef = useRef(loadMoreMessages);
+  loadMoreMessagesRef.current = loadMoreMessages;
+
+  // FlashList v2: Use onStartReached for loading older messages
+  const handleStartReached = useCallback(() => {
+    const state = paginationStateRef.current;
+    if (!state.isLoadingMore && state.hasMoreMessages) {
+      loadMoreMessagesRef.current();
     }
-  }, [paginationState.isLoadingMore, paginationState.hasMoreMessages, loadMoreMessages]);
+  }, []);
 
   // Update message count in perf stats when messages change
   useEffect(() => {
@@ -102,126 +240,63 @@ const ChatScreenGroup = ({
   // Track first render time after messages load
   useEffect(() => {
     if (messages.length > 0 && !hasLoggedFirstRender.current) {
-      renderStartTime.current = performance.now();
+      renderStartTime.current = Date.now();
     }
   }, [messages.length]);
 
-  // This runs after the FlatList has rendered
+  // This runs after the FlashList has rendered
   const onListLayout = useCallback(() => {
     if (
       messages.length > 0 &&
       !hasLoggedFirstRender.current &&
       renderStartTime.current > 0
     ) {
-      const renderTime = performance.now() - renderStartTime.current;
-      console.log(`🎨 [GroupChat] First render completed in ${renderTime.toFixed(2)}ms`);
+      const renderTime = Date.now() - renderStartTime.current;
       hasLoggedFirstRender.current = true;
       setPerfStats(prev => ({...prev, firstRenderTime: renderTime}));
     }
   }, [messages.length]);
 
-  // Format timestamp
-  const formatTime = (date: Date) => {
-    return date.toLocaleTimeString('en-US', {
-      hour: '2-digit',
-      minute: '2-digit',
-      hour12: true,
-    });
-  };
+  // Pre-compute date separator flags
+  const dateSeparatorIds = useMemo(() => {
+    const ids = new Set<string>();
+    let lastDateStr = '';
 
-  // Format date for date separators
-  const formatDate = (date: Date) => {
-    const today = new Date();
-    const yesterday = new Date(today);
-    yesterday.setDate(yesterday.getDate() - 1);
+    for (let i = 0; i < reversedMessages.length; i++) {
+      const msg = reversedMessages[i];
+      const dateStr = msg.createdAt.toDateString();
 
-    if (date.toDateString() === today.toDateString()) {
-      return 'Today';
-    } else if (date.toDateString() === yesterday.toDateString()) {
-      return 'Yesterday';
+      if (dateStr !== lastDateStr) {
+        ids.add(msg.id);
+        lastDateStr = dateStr;
+      }
     }
-    return date.toLocaleDateString('en-US', {
-      month: 'short',
-      day: 'numeric',
-      year: 'numeric',
-    });
-  };
+    return ids;
+  }, [reversedMessages]);
 
-  // Get sender display name
-  const getSenderName = (senderId: string) => {
-    const names: {[key: string]: string} = {
-      user1: 'You',
-      user2: 'Alice',
-      user3: 'Bob',
-      user4: 'Charlie',
-      user5: 'Diana',
-    };
-    return names[senderId] || senderId;
-  };
+  // Store in ref for stable renderItem callback
+  const dateSeparatorIdsRef = useRef(dateSeparatorIds);
+  dateSeparatorIdsRef.current = dateSeparatorIds;
 
-  // Check if we should show date separator
-  const shouldShowDateSeparator = (currentMsg: Message, prevMsg: Message | null) => {
-    if (!prevMsg) return true;
-    const currentDate = currentMsg.createdAt.toDateString();
-    const prevDate = prevMsg.createdAt.toDateString();
-    return currentDate !== prevDate;
-  };
-
-  // Render message bubble with sender info for group
-  const renderMessage = ({item, index}: {item: Message; index: number}) => {
+  const renderMessage = useCallback(({item}: {item: Message}) => {
     const isMe = item.senderId === CURRENT_USER_ID;
-    const prevMessage = index < messages.length - 1 ? messages[index + 1] : null;
-    const showDateSeparator = shouldShowDateSeparator(item, prevMessage);
-    const senderColor = SENDER_COLORS[item.senderId] || '#8696A0';
+    const showDateSeparator = dateSeparatorIdsRef.current.has(item.id);
 
     return (
-      <View>
-        {showDateSeparator && (
-          <View style={styles.dateSeparator}>
-            <Text style={styles.dateSeparatorText}>{formatDate(item.createdAt)}</Text>
-          </View>
-        )}
-        <View
-          style={[
-            styles.messageContainer,
-            isMe ? styles.myMessageContainer : styles.theirMessageContainer,
-          ]}>
-          <View
-            style={[
-              styles.messageBubble,
-              isMe ? styles.myMessageBubble : styles.theirMessageBubble,
-            ]}>
-            {/* Show sender name for other users in group */}
-            {!isMe && (
-              <Text style={[styles.senderName, {color: senderColor}]}>
-                {getSenderName(item.senderId)}
-              </Text>
-            )}
-            <Text
-              style={[
-                styles.messageText,
-                isMe ? styles.myMessageText : styles.theirMessageText,
-              ]}>
-              {item.content}
-            </Text>
-            <View style={styles.messageFooter}>
-              <Text
-                style={[styles.timeText, isMe ? styles.myTimeText : styles.theirTimeText]}>
-                {formatTime(item.createdAt)}
-              </Text>
-              {isMe && (
-                <Text style={styles.checkmarks}>{item.isSent ? '✓✓' : '✓'}</Text>
-              )}
-            </View>
-          </View>
-        </View>
-      </View>
+      <GroupMessageItem
+        id={item.id}
+        content={item.content}
+        senderId={item.senderId}
+        createdAt={item.createdAt.getTime()}
+        isSent={item.isSent}
+        isMe={isMe}
+        showDateSeparator={showDateSeparator}
+      />
     );
-  };
+  }, []);
 
-  // Render footer (appears at top since list is inverted)
-  // Shows loading indicator when fetching more, or "Beginning" when all loaded
-  const renderListFooter = () => {
+  // Memoized header component (older messages at top)
+  const ListHeaderComponent = useMemo(() => {
     if (paginationState.isLoadingMore) {
       return (
         <View style={styles.loadingMoreContainer}>
@@ -240,10 +315,13 @@ const ChatScreenGroup = ({
     }
 
     return null;
-  };
+  }, [paginationState.isLoadingMore, paginationState.hasMoreMessages, messages.length]);
+
+  // Stable key extractor
+  const keyExtractor = useCallback((item: Message) => item.id, []);
 
   // Send message handler
-  const handleSend = async () => {
+  const handleSend = useCallback(async () => {
     if (!inputText.trim()) return;
 
     const messageContent = inputText.trim();
@@ -258,12 +336,16 @@ const ChatScreenGroup = ({
           msg.isSent = true;
         });
       });
-      console.log('✅ Message saved to database');
+
+      // Scroll to bottom after sending
+      setTimeout(() => {
+        flashListRef.current?.scrollToEnd({animated: true});
+      }, 100);
     } catch (error) {
       console.error('❌ Failed to save message:', error);
       setInputText(messageContent);
     }
-  };
+  }, [inputText, conversationId]);
 
   // Format performance numbers
   const formatMs = (ms: number | null) => {
@@ -322,7 +404,7 @@ const ChatScreenGroup = ({
         </View>
       </View>
 
-      {/* Stats bar - shows real-time message count with pagination info */}
+      {/* Stats bar */}
       <View style={styles.statsBar}>
         <Text style={styles.statsText}>
           {isLoading
@@ -345,32 +427,25 @@ const ChatScreenGroup = ({
           keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 0}>
           <TouchableWithoutFeedback onPress={Keyboard.dismiss}>
             <View style={{flex: 1}}>
-              <FlatList
-                ref={flatListRef}
-                data={messages}
+              <FlashList
+                ref={flashListRef}
+                data={reversedMessages}
                 renderItem={renderMessage}
-                keyExtractor={item => item.id}
-                inverted
-                ListFooterComponent={renderListFooter}
+                keyExtractor={keyExtractor}
+                ListHeaderComponent={ListHeaderComponent}
                 contentContainerStyle={styles.messagesList}
                 showsVerticalScrollIndicator={false}
                 onLayout={onListLayout}
-                // Pagination: trigger load more when 80% scrolled toward older messages
-                // Since list is inverted, onEndReached triggers near the top (older messages)
-                onEndReached={handleEndReached}
-                onEndReachedThreshold={0.2}
-                // Performance optimizations for large lists
-                removeClippedSubviews={true}
-                maxToRenderPerBatch={20}
-                updateCellsBatchingPeriod={50}
-                windowSize={21}
-                initialNumToRender={15}
-                getItemLayout={undefined} // Let FlatList handle variable heights
-                // Maintain scroll position when loading older messages
-                maintainVisibleContentPosition={{
-                  minIndexForVisible: 0,
-                }}
+                // FlashList v2: Load older messages when reaching the start
+                onStartReached={handleStartReached}
+                onStartReachedThreshold={0.2}
                 keyboardShouldPersistTaps="handled"
+                // Maintain scroll position for chat
+                maintainVisibleContentPosition={{
+                  autoscrollToTopThreshold: 100,
+                }}
+                // Extra data for re-render triggers
+                extraData={dateSeparatorIds}
               />
 
               {/* Input bar */}

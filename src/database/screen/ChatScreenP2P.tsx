@@ -1,8 +1,7 @@
-import React, {useState, useRef, useCallback} from 'react';
+import React, {useState, useRef, useCallback, memo, useMemo} from 'react';
 import {
   View,
   Text,
-  FlatList,
   TextInput,
   TouchableOpacity,
   KeyboardAvoidingView,
@@ -10,90 +9,72 @@ import {
   Keyboard,
   TouchableWithoutFeedback,
   ActivityIndicator,
+  NativeSyntheticEvent,
+  NativeScrollEvent,
 } from 'react-native';
+import {FlashList, FlashListRef} from '@shopify/flash-list';
 import {SafeAreaView} from 'react-native-safe-area-context';
 
 import {styles} from './ChatScreenP2P.styles';
 import database from '../index';
 import Message from '../models/Message';
-import {usePaginatedMessages, INITIAL_BATCH_SIZE, LOAD_MORE_BATCH_SIZE} from '../hooks';
+import {usePaginatedMessages} from '../hooks';
 
 // Constants
 const CURRENT_USER_ID = 'user1';
 
-// Props interface
-interface ChatScreenP2PProps {
-  conversationId: string;
-  title?: string;
-  onBack?: () => void;
+// ============================================
+// Helper functions (outside component to avoid recreation)
+// ============================================
+
+const formatTime = (date: Date): string => {
+  return date.toLocaleTimeString('en-US', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: true,
+  });
+};
+
+const formatDate = (date: Date): string => {
+  const today = new Date();
+  const yesterday = new Date(today);
+  yesterday.setDate(yesterday.getDate() - 1);
+
+  if (date.toDateString() === today.toDateString()) {
+    return 'Today';
+  } else if (date.toDateString() === yesterday.toDateString()) {
+    return 'Yesterday';
+  }
+  return date.toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  });
+};
+
+// ============================================
+// Memoized Message Item Component
+// Uses primitive props for optimal memoization
+// ============================================
+
+interface MessageItemProps {
+  id: string;
+  content: string;
+  createdAt: number;
+  isSent: boolean;
+  isMe: boolean;
+  showDateSeparator: boolean;
 }
 
-const ChatScreenP2P = ({conversationId, title = 'User 2', onBack}: ChatScreenP2PProps) => {
-  const [inputText, setInputText] = useState('');
-  const flatListRef = useRef<FlatList>(null);
-
-  // Use paginated messages hook with cursor-based pagination
-  const {
-    messages,
-    paginationState,
-    loadMoreMessages,
-    isLoading,
-    totalMessageCount,
-  } = usePaginatedMessages(conversationId);
-
-  // Handle loading more messages when scrolling toward older messages
-  const handleEndReached = useCallback(() => {
-    if (!paginationState.isLoadingMore && paginationState.hasMoreMessages) {
-      loadMoreMessages();
-    }
-  }, [paginationState.isLoadingMore, paginationState.hasMoreMessages, loadMoreMessages]);
-
-  // Format timestamp - accepts Date from WatermelonDB
-  const formatTime = (date: Date) => {
-    return date.toLocaleTimeString('en-US', {
-      hour: '2-digit',
-      minute: '2-digit',
-      hour12: true,
-    });
-  };
-
-  // Format date for date separators
-  const formatDate = (date: Date) => {
-    const today = new Date();
-    const yesterday = new Date(today);
-    yesterday.setDate(yesterday.getDate() - 1);
-
-    if (date.toDateString() === today.toDateString()) {
-      return 'Today';
-    } else if (date.toDateString() === yesterday.toDateString()) {
-      return 'Yesterday';
-    }
-    return date.toLocaleDateString('en-US', {
-      month: 'short',
-      day: 'numeric',
-      year: 'numeric',
-    });
-  };
-
-  // Check if we should show date separator
-  const shouldShowDateSeparator = (currentMsg: Message, prevMsg: Message | null) => {
-    if (!prevMsg) return true;
-    const currentDate = currentMsg.createdAt.toDateString();
-    const prevDate = prevMsg.createdAt.toDateString();
-    return currentDate !== prevDate;
-  };
-
-  // Render message bubble
-  const renderMessage = ({item, index}: {item: Message; index: number}) => {
-    const isMe = item.senderId === CURRENT_USER_ID;
-    const prevMessage = index < messages.length - 1 ? messages[index + 1] : null;
-    const showDateSeparator = shouldShowDateSeparator(item, prevMessage);
+const MessageItem = memo(
+  ({content, createdAt, isSent, isMe, showDateSeparator}: MessageItemProps) => {
+    const date = useMemo(() => new Date(createdAt), [createdAt]);
 
     return (
       <View>
         {showDateSeparator && (
           <View style={styles.dateSeparator}>
-            <Text style={styles.dateSeparatorText}>{formatDate(item.createdAt)}</Text>
+            <Text style={styles.dateSeparatorText}>{formatDate(date)}</Text>
           </View>
         )}
         <View
@@ -106,28 +87,124 @@ const ChatScreenP2P = ({conversationId, title = 'User 2', onBack}: ChatScreenP2P
               styles.messageBubble,
               isMe ? styles.myMessageBubble : styles.theirMessageBubble,
             ]}>
-            <Text style={[styles.messageText, isMe ? styles.myMessageText : styles.theirMessageText]}>
-              {item.content}
+            <Text
+              style={[
+                styles.messageText,
+                isMe ? styles.myMessageText : styles.theirMessageText,
+              ]}>
+              {content}
             </Text>
             <View style={styles.messageFooter}>
-              <Text style={[styles.timeText, isMe ? styles.myTimeText : styles.theirTimeText]}>
-                {formatTime(item.createdAt)}
+              <Text
+                style={[styles.timeText, isMe ? styles.myTimeText : styles.theirTimeText]}>
+                {formatTime(date)}
               </Text>
               {isMe && (
-                <Text style={styles.checkmarks}>
-                  {item.isSent ? '✓✓' : '✓'}
-                </Text>
+                <Text style={styles.checkmarks}>{isSent ? '✓✓' : '✓'}</Text>
               )}
             </View>
           </View>
         </View>
       </View>
     );
-  };
+  },
+  // Custom comparison for efficient memoization
+  (prevProps, nextProps) => {
+    return (
+      prevProps.id === nextProps.id &&
+      prevProps.content === nextProps.content &&
+      prevProps.createdAt === nextProps.createdAt &&
+      prevProps.isSent === nextProps.isSent &&
+      prevProps.isMe === nextProps.isMe &&
+      prevProps.showDateSeparator === nextProps.showDateSeparator
+    );
+  },
+);
 
-  // Render footer (appears at top since list is inverted)
-  // Shows loading indicator when fetching more, or "Beginning" when all loaded
-  const renderListFooter = () => {
+MessageItem.displayName = 'MessageItem';
+
+// Props interface
+interface ChatScreenP2PProps {
+  conversationId: string;
+  title?: string;
+  onBack?: () => void;
+}
+
+const ChatScreenP2P = ({conversationId, title = 'User 2', onBack}: ChatScreenP2PProps) => {
+  const [inputText, setInputText] = useState('');
+  const flashListRef = useRef<FlashListRef<Message>>(null);
+
+  // Use optimized paginated messages hook
+  const {
+    messages,
+    paginationState,
+    loadMoreMessages,
+    isLoading,
+    totalMessageCount,
+  } = usePaginatedMessages(conversationId);
+
+  // FlashList v2: Reverse messages for chat (newest at bottom)
+  // Original messages are sorted DESC (newest first), we need ASC (oldest first)
+  const reversedMessages = useMemo(() => {
+    return [...messages].reverse();
+  }, [messages]);
+
+  // Store refs for stable callbacks - prevents recreation on state changes
+  const paginationStateRef = useRef(paginationState);
+  paginationStateRef.current = paginationState;
+  const loadMoreMessagesRef = useRef(loadMoreMessages);
+  loadMoreMessagesRef.current = loadMoreMessages;
+
+  // FlashList v2: Use onStartReached instead of onEndReached for loading older messages
+  // Since data is reversed, "start" is now where older messages are
+  const handleStartReached = useCallback(() => {
+    const state = paginationStateRef.current;
+    if (!state.isLoadingMore && state.hasMoreMessages) {
+      loadMoreMessagesRef.current();
+    }
+  }, []);
+
+  // Pre-compute date separator flags using useMemo
+  // Since messages are now in ASC order (oldest first), process normally
+  const dateSeparatorIds = useMemo(() => {
+    const ids = new Set<string>();
+    let lastDateStr = '';
+
+    for (let i = 0; i < reversedMessages.length; i++) {
+      const msg = reversedMessages[i];
+      const dateStr = msg.createdAt.toDateString();
+
+      if (dateStr !== lastDateStr) {
+        ids.add(msg.id);
+        lastDateStr = dateStr;
+      }
+    }
+    return ids;
+  }, [reversedMessages]);
+
+  // Store in ref for stable renderItem callback
+  const dateSeparatorIdsRef = useRef(dateSeparatorIds);
+  dateSeparatorIdsRef.current = dateSeparatorIds;
+
+  // Stable render function with primitive props
+  const renderMessage = useCallback(({item}: {item: Message}) => {
+    const isMe = item.senderId === CURRENT_USER_ID;
+    const showDateSeparator = dateSeparatorIdsRef.current.has(item.id);
+
+    return (
+      <MessageItem
+        id={item.id}
+        content={item.content}
+        createdAt={item.createdAt.getTime()}
+        isSent={item.isSent}
+        isMe={isMe}
+        showDateSeparator={showDateSeparator}
+      />
+    );
+  }, []);
+
+  // Memoized header component (appears at top - older messages)
+  const ListHeaderComponent = useMemo(() => {
     if (paginationState.isLoadingMore) {
       return (
         <View style={styles.loadingMoreContainer}>
@@ -146,14 +223,17 @@ const ChatScreenP2P = ({conversationId, title = 'User 2', onBack}: ChatScreenP2P
     }
 
     return null;
-  };
+  }, [paginationState.isLoadingMore, paginationState.hasMoreMessages, messages.length]);
 
-  // Send message handler - writes directly to WatermelonDB
-  const handleSend = async () => {
+  // Stable key extractor
+  const keyExtractor = useCallback((item: Message) => item.id, []);
+
+  // Send message handler
+  const handleSend = useCallback(async () => {
     if (!inputText.trim()) return;
 
     const messageContent = inputText.trim();
-    setInputText(''); // Clear input immediately for better UX
+    setInputText('');
 
     try {
       await database.write(async () => {
@@ -164,12 +244,16 @@ const ChatScreenP2P = ({conversationId, title = 'User 2', onBack}: ChatScreenP2P
           msg.isSent = true;
         });
       });
-      console.log('✅ Message saved to database');
+
+      // Scroll to bottom after sending
+      setTimeout(() => {
+        flashListRef.current?.scrollToEnd({animated: true});
+      }, 100);
     } catch (error) {
       console.error('❌ Failed to save message:', error);
       setInputText(messageContent);
     }
-  };
+  }, [inputText, conversationId]);
 
   return (
     <SafeAreaView style={styles.container}>
@@ -198,7 +282,7 @@ const ChatScreenP2P = ({conversationId, title = 'User 2', onBack}: ChatScreenP2P
         </View>
       </View>
 
-      {/* Stats bar - shows real-time message count with pagination info */}
+      {/* Stats bar */}
       <View style={styles.statsBar}>
         <Text style={styles.statsText}>
           {isLoading
@@ -220,30 +304,24 @@ const ChatScreenP2P = ({conversationId, title = 'User 2', onBack}: ChatScreenP2P
                 <Text style={styles.loadingText}>Loading messages...</Text>
               </View>
             ) : (
-              <FlatList
-                ref={flatListRef}
-                data={messages}
+              <FlashList
+                ref={flashListRef}
+                data={reversedMessages}
                 renderItem={renderMessage}
-                keyExtractor={item => item.id}
-                inverted
-                ListFooterComponent={renderListFooter}
+                keyExtractor={keyExtractor}
+                ListHeaderComponent={ListHeaderComponent}
                 contentContainerStyle={styles.messagesList}
                 showsVerticalScrollIndicator={false}
-                // Pagination: trigger load more when 80% scrolled toward older messages
-                // Since list is inverted, onEndReached triggers near the top (older messages)
-                onEndReached={handleEndReached}
-                onEndReachedThreshold={0.2}
-                // Maintain scroll position when loading older messages
-                maintainVisibleContentPosition={{
-                  minIndexForVisible: 0,
-                }}
+                // FlashList v2: Load older messages when reaching the start (top)
+                onStartReached={handleStartReached}
+                onStartReachedThreshold={0.2}
                 keyboardShouldPersistTaps="handled"
-                // Performance optimizations
-                removeClippedSubviews={true}
-                maxToRenderPerBatch={20}
-                updateCellsBatchingPeriod={50}
-                windowSize={21}
-                initialNumToRender={15}
+                // Maintain scroll position for chat (newest messages at bottom)
+                maintainVisibleContentPosition={{
+                  autoscrollToTopThreshold: 100,
+                }}
+                // Extra data for re-render triggers
+                extraData={dateSeparatorIds}
               />
             )}
 

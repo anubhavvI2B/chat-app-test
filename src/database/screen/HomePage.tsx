@@ -1,5 +1,5 @@
 import React, {useState, useEffect} from 'react';
-import {View, Text, FlatList, TouchableOpacity} from 'react-native';
+import {View, Text, FlatList, TouchableOpacity, Alert} from 'react-native';
 import {SafeAreaView} from 'react-native-safe-area-context';
 import {Q} from '@nozbe/watermelondb';
 
@@ -57,6 +57,7 @@ interface HomePageProps {
     participantCount: number,
   ) => void;
   onResetDatabase?: () => void;
+  onOpenBenchmark?: () => void;
 }
 
 // Conversation item component with message count
@@ -142,7 +143,7 @@ const ConversationItem = ({
   );
 };
 
-const HomePage = ({onSelectConversation, onResetDatabase}: HomePageProps) => {
+const HomePage = ({onSelectConversation, onResetDatabase, onOpenBenchmark}: HomePageProps) => {
   const conversations = useObservableConversations();
 
   const renderConversation = ({item}: {item: Conversation}) => (
@@ -190,12 +191,47 @@ const HomePage = ({onSelectConversation, onResetDatabase}: HomePageProps) => {
         showsVerticalScrollIndicator={false}
       />
 
-      {/* Reset Database Button (for development) */}
-      {onResetDatabase && (
-        <TouchableOpacity style={styles.resetButton} onPress={onResetDatabase}>
-          <Text style={styles.resetButtonText}>Reset DB</Text>
-        </TouchableOpacity>
-      )}
+      {/* Action buttons */}
+      <View style={{
+        position: 'absolute',
+        left: 20,
+        bottom: 20,
+        flexDirection: 'row',
+        zIndex: 100,
+      }}>
+        {onOpenBenchmark && (
+          <TouchableOpacity 
+            style={{
+              paddingHorizontal: 16,
+              paddingVertical: 10,
+              borderRadius: 20,
+              backgroundColor: '#5C6BC0',
+              marginRight: 10,
+            }} 
+            onPress={() => {
+              console.log('[HomePage] Benchmark button pressed');
+              Alert.alert('Debug', 'Button pressed! Calling onOpenBenchmark...');
+              onOpenBenchmark();
+            }}
+            activeOpacity={0.7}
+            hitSlop={{top: 10, bottom: 10, left: 10, right: 10}}>
+            <Text style={{fontSize: 12, color: '#fff', fontWeight: 'bold'}}>Benchmark</Text>
+          </TouchableOpacity>
+        )}
+        {onResetDatabase && (
+          <TouchableOpacity 
+            style={{
+              paddingHorizontal: 16,
+              paddingVertical: 10,
+              borderRadius: 20,
+              backgroundColor: '#FF6B6B',
+            }} 
+            onPress={onResetDatabase}
+            activeOpacity={0.7}>
+            <Text style={{fontSize: 12, color: '#fff', fontWeight: 'bold'}}>Reset DB</Text>
+          </TouchableOpacity>
+        )}
+      </View>
 
       {/* FAB for new chat */}
       <TouchableOpacity style={styles.fab}>

@@ -22,6 +22,7 @@ import {
   ActivityIndicator,
   Modal,
   TouchableOpacity,
+  Alert,
 } from 'react-native';
 import {SafeAreaProvider} from 'react-native-safe-area-context';
 
@@ -36,10 +37,20 @@ import {
 } from './src/database/initializer';
 import {SeedResult} from './src/database/seed';
 
+// SQLite comparison imports
+import BenchmarkScreen from './src/BenchmarkScreen';
+import {ChatScreenSQLite, initDatabase as initSQLiteDatabase} from './src/sqlite';
+
+// Benchmark test conversation ID
+const BENCHMARK_CONVERSATION_ID = 'benchmark-test-conversation';
+
 type Screen =
   | {type: 'home'}
   | {type: 'p2p'; conversationId: string; title: string}
-  | {type: 'group'; conversationId: string; title: string; participantCount: number};
+  | {type: 'group'; conversationId: string; title: string; participantCount: number}
+  | {type: 'benchmark'}
+  | {type: 'sqlite-chat'}
+  | {type: 'watermelon-benchmark-chat'};
 
 function App() {
   return (
@@ -104,6 +115,29 @@ function AppContent() {
   };
 
   const handleBack = () => {
+    setCurrentScreen({type: 'home'});
+  };
+
+  const handleOpenBenchmark = useCallback(async () => {
+    // Initialize SQLite database before opening benchmark
+    console.log('[App] Opening benchmark screen...');
+    try {
+      console.log('[App] Initializing SQLite database...');
+      await initSQLiteDatabase();
+      console.log('[App] SQLite initialized successfully');
+      setCurrentScreen({type: 'benchmark'});
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : 'Unknown error';
+      console.error('[App] Failed to initialize SQLite:', errorMessage);
+      Alert.alert(
+        'SQLite Error',
+        `Failed to initialize SQLite database: ${errorMessage}`,
+        [{text: 'OK'}],
+      );
+    }
+  }, []);
+
+  const handleBackFromBenchmark = () => {
     setCurrentScreen({type: 'home'});
   };
 
@@ -177,6 +211,7 @@ function AppContent() {
           <HomePage
             onSelectConversation={handleSelectConversation}
             onResetDatabase={handleResetDatabase}
+            onOpenBenchmark={handleOpenBenchmark}
           />
         );
       case 'p2p':
@@ -194,6 +229,30 @@ function AppContent() {
             title={currentScreen.title}
             participantCount={currentScreen.participantCount}
             onBack={handleBack}
+          />
+        );
+      case 'benchmark':
+        return (
+          <BenchmarkScreen
+            onOpenWatermelonChat={() => setCurrentScreen({type: 'watermelon-benchmark-chat'})}
+            onOpenSQLiteChat={() => setCurrentScreen({type: 'sqlite-chat'})}
+            onBack={handleBackFromBenchmark}
+          />
+        );
+      case 'sqlite-chat':
+        return (
+          <ChatScreenSQLite
+            conversationId={BENCHMARK_CONVERSATION_ID}
+            title="SQLite Benchmark"
+            onBack={() => setCurrentScreen({type: 'benchmark'})}
+          />
+        );
+      case 'watermelon-benchmark-chat':
+        return (
+          <ChatScreenP2P
+            conversationId={BENCHMARK_CONVERSATION_ID}
+            title="WatermelonDB Benchmark"
+            onBack={() => setCurrentScreen({type: 'benchmark'})}
           />
         );
     }

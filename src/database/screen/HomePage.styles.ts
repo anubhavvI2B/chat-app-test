@@ -176,9 +176,6 @@ export const styles = StyleSheet.create({
   },
   // Reset button (for development)
   resetButton: {
-    position: 'absolute',
-    left: 20,
-    bottom: 20,
     paddingHorizontal: 16,
     paddingVertical: 10,
     borderRadius: 20,
@@ -190,6 +187,30 @@ export const styles = StyleSheet.create({
     elevation: 8,
   },
   resetButtonText: {
+    fontSize: 12,
+    color: '#fff',
+    fontWeight: 'bold',
+  },
+  actionButtonsContainer: {
+    position: 'absolute',
+    left: 20,
+    bottom: 20,
+    flexDirection: 'row',
+    zIndex: 100,
+  },
+  benchmarkButton: {
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 20,
+    backgroundColor: '#5C6BC0',
+    shadowColor: '#000',
+    shadowOffset: {width: 0, height: 4},
+    shadowOpacity: 0.3,
+    shadowRadius: 6,
+    elevation: 8,
+    marginRight: 10,
+  },
+  benchmarkButtonText: {
     fontSize: 12,
     color: '#fff',
     fontWeight: 'bold',

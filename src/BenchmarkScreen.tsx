@@ -1,6 +1,6 @@
 /**
  * Benchmark Comparison Screen
- * Compares WatermelonDB vs Raw SQLite performance
+ * Compares WatermelonDB vs Raw SQLite vs OP-SQLite + Zustand performance
  */
 
 import React, {useState, useCallback} from 'react';
@@ -15,7 +15,7 @@ import {
 } from 'react-native';
 import {SafeAreaView} from 'react-native-safe-area-context';
 
-// SQLite imports
+// SQLite imports (react-native-quick-sqlite)
 import {
   initDatabase as initSQLite,
   resetAndSeedSQLite,
@@ -23,6 +23,15 @@ import {
   insertMessage as insertSQLiteMessage,
   clearMessages as clearSQLiteMessages,
 } from './sqlite';
+
+// OP-SQLite + Zustand imports
+import {
+  initOPSQLiteDatabase,
+  resetAndSeedOPSQLite,
+  getOPSQLiteMessages,
+  insertOPSQLiteMessage,
+  clearOPSQLiteMessages,
+} from './opsqlite';
 
 // WatermelonDB imports
 import database from './database';
@@ -36,24 +45,36 @@ interface BenchmarkResult {
   name: string;
   watermelonDB: number | null;
   sqlite: number | null;
-  winner: 'watermelondb' | 'sqlite' | 'tie' | null;
+  opSqlite: number | null;
+  winner: 'watermelondb' | 'sqlite' | 'opsqlite' | 'tie' | null;
 }
 
 interface BenchmarkScreenProps {
   onOpenWatermelonChat: () => void;
   onOpenSQLiteChat: () => void;
+  onOpenOPSQLiteChat: () => void;
   onBack: () => void;
 }
 
 const BenchmarkScreen = ({
   onOpenWatermelonChat,
   onOpenSQLiteChat,
+  onOpenOPSQLiteChat,
   onBack,
 }: BenchmarkScreenProps) => {
   const [isRunning, setIsRunning] = useState(false);
   const [currentTest, setCurrentTest] = useState<string | null>(null);
   const [results, setResults] = useState<BenchmarkResult[]>([]);
   const [messageCount, setMessageCount] = useState(1000);
+
+  // Helper to determine winner among three
+  const getWinner = (wm: number, sql: number, op: number): 'watermelondb' | 'sqlite' | 'opsqlite' | 'tie' => {
+    const min = Math.min(wm, sql, op);
+    if (wm === min && sql === min && op === min) return 'tie';
+    if (wm === min) return 'watermelondb';
+    if (sql === min) return 'sqlite';
+    return 'opsqlite';
+  };
 
   // Seed databases with test data
   const seedDatabases = useCallback(async () => {
@@ -62,10 +83,19 @@ const BenchmarkScreen = ({
     setResults([]);
 
     try {
-      // Seed SQLite (synchronous)
-      setCurrentTest('Seeding SQLite...');
+      // Seed SQLite (react-native-quick-sqlite)
+      setCurrentTest('Seeding SQLite (quick-sqlite)...');
       initSQLite();
       const sqliteResult = resetAndSeedSQLite({
+        conversationId: TEST_CONVERSATION_ID,
+        messageCount,
+        title: 'Benchmark Chat',
+      });
+
+      // Seed OP-SQLite
+      setCurrentTest('Seeding OP-SQLite...');
+      initOPSQLiteDatabase();
+      const opSqliteResult = resetAndSeedOPSQLite({
         conversationId: TEST_CONVERSATION_ID,
         messageCount,
         title: 'Benchmark Chat',
@@ -113,11 +143,12 @@ const BenchmarkScreen = ({
           name: `Bulk Insert (${messageCount} messages)`,
           watermelonDB: wmTotalTime,
           sqlite: sqliteResult.totalTime,
-          winner: wmTotalTime < sqliteResult.totalTime ? 'watermelondb' : 'sqlite',
+          opSqlite: opSqliteResult.totalTime,
+          winner: getWinner(wmTotalTime, sqliteResult.totalTime, opSqliteResult.totalTime),
         },
       ]);
 
-      Alert.alert('Seed Complete', `Seeded ${messageCount} messages in both databases`);
+      Alert.alert('Seed Complete', `Seeded ${messageCount} messages in all three databases`);
     } catch (error) {
       console.error('Seed error:', error);
       Alert.alert('Error', `Failed to seed databases: ${error}`);
@@ -133,14 +164,18 @@ const BenchmarkScreen = ({
     const newResults: BenchmarkResult[] = [];
 
     try {
-      // Initialize SQLite
+      // Initialize databases
       initSQLite();
+      initOPSQLiteDatabase();
 
       // Test 1: Initial query (30 messages)
       setCurrentTest('Testing initial query (30 messages)...');
 
-      // SQLite (synchronous)
+      // SQLite (react-native-quick-sqlite)
       const {queryTime: sqliteInitial} = getSQLiteMessages(TEST_CONVERSATION_ID, 30);
+
+      // OP-SQLite
+      const {queryTime: opSqliteInitial} = getOPSQLiteMessages(TEST_CONVERSATION_ID, 30);
 
       // WatermelonDB
       const wmInitialStart = performance.now();
@@ -158,7 +193,8 @@ const BenchmarkScreen = ({
         name: 'Initial Query (30 msgs)',
         watermelonDB: wmInitialTime,
         sqlite: sqliteInitial,
-        winner: wmInitialTime < sqliteInitial ? 'watermelondb' : 'sqlite',
+        opSqlite: opSqliteInitial,
+        winner: getWinner(wmInitialTime, sqliteInitial, opSqliteInitial),
       });
 
       // Test 2: Pagination query
@@ -166,8 +202,15 @@ const BenchmarkScreen = ({
 
       const oldTimestamp = Date.now() - 15 * 24 * 60 * 60 * 1000; // 15 days ago
 
-      // SQLite (synchronous)
+      // SQLite (react-native-quick-sqlite)
       const {queryTime: sqlitePagination} = getSQLiteMessages(
+        TEST_CONVERSATION_ID,
+        30,
+        oldTimestamp,
+      );
+
+      // OP-SQLite
+      const {queryTime: opSqlitePagination} = getOPSQLiteMessages(
         TEST_CONVERSATION_ID,
         30,
         oldTimestamp,
@@ -190,7 +233,8 @@ const BenchmarkScreen = ({
         name: 'Pagination Query (30 msgs)',
         watermelonDB: wmPaginationTime,
         sqlite: sqlitePagination,
-        winner: wmPaginationTime < sqlitePagination ? 'watermelondb' : 'sqlite',
+        opSqlite: opSqlitePagination,
+        winner: getWinner(wmPaginationTime, sqlitePagination, opSqlitePagination),
       });
 
       // Test 3: Count query
@@ -200,6 +244,11 @@ const BenchmarkScreen = ({
       const sqliteCountStart = performance.now();
       getSQLiteMessages(TEST_CONVERSATION_ID, 1);
       const sqliteCountTime = performance.now() - sqliteCountStart;
+
+      // OP-SQLite
+      const opSqliteCountStart = performance.now();
+      getOPSQLiteMessages(TEST_CONVERSATION_ID, 1);
+      const opSqliteCountTime = performance.now() - opSqliteCountStart;
 
       // WatermelonDB
       const wmCountStart = performance.now();
@@ -213,14 +262,22 @@ const BenchmarkScreen = ({
         name: 'Count Query',
         watermelonDB: wmCountTime,
         sqlite: sqliteCountTime,
-        winner: wmCountTime < sqliteCountTime ? 'watermelondb' : 'sqlite',
+        opSqlite: opSqliteCountTime,
+        winner: getWinner(wmCountTime, sqliteCountTime, opSqliteCountTime),
       });
 
       // Test 4: Single insert
       setCurrentTest('Testing single insert...');
 
-      // SQLite (synchronous)
+      // SQLite (react-native-quick-sqlite)
       const {insertTime: sqliteInsert} = insertSQLiteMessage(
+        TEST_CONVERSATION_ID,
+        'Benchmark test message',
+        'user1',
+      );
+
+      // OP-SQLite
+      const {insertTime: opSqliteInsert} = insertOPSQLiteMessage(
         TEST_CONVERSATION_ID,
         'Benchmark test message',
         'user1',
@@ -242,7 +299,8 @@ const BenchmarkScreen = ({
         name: 'Single Insert',
         watermelonDB: wmInsertTime,
         sqlite: sqliteInsert,
-        winner: wmInsertTime < sqliteInsert ? 'watermelondb' : 'sqlite',
+        opSqlite: opSqliteInsert,
+        winner: getWinner(wmInsertTime, sqliteInsert, opSqliteInsert),
       });
 
       setResults(newResults);
@@ -258,14 +316,16 @@ const BenchmarkScreen = ({
   const countWins = () => {
     let wmWins = 0;
     let sqliteWins = 0;
+    let opSqliteWins = 0;
     results.forEach(r => {
       if (r.winner === 'watermelondb') wmWins++;
       if (r.winner === 'sqlite') sqliteWins++;
+      if (r.winner === 'opsqlite') opSqliteWins++;
     });
-    return {wmWins, sqliteWins};
+    return {wmWins, sqliteWins, opSqliteWins};
   };
 
-  const {wmWins, sqliteWins} = countWins();
+  const {wmWins, sqliteWins, opSqliteWins} = countWins();
 
   return (
     <SafeAreaView style={styles.container}>
@@ -286,7 +346,11 @@ const BenchmarkScreen = ({
           </View>
           <View style={styles.legendItem}>
             <View style={[styles.legendDot, {backgroundColor: '#FF6B6B'}]} />
-            <Text style={styles.legendText}>Raw SQLite</Text>
+            <Text style={styles.legendText}>Quick SQLite</Text>
+          </View>
+          <View style={styles.legendItem}>
+            <View style={[styles.legendDot, {backgroundColor: '#9B59B6'}]} />
+            <Text style={styles.legendText}>OP-SQLite</Text>
           </View>
         </View>
 
@@ -362,7 +426,12 @@ const BenchmarkScreen = ({
               <Text style={styles.scoreVs}>vs</Text>
               <View style={styles.scoreItem}>
                 <Text style={[styles.scoreValue, {color: '#FF6B6B'}]}>{sqliteWins}</Text>
-                <Text style={styles.scoreLabel}>SQLite</Text>
+                <Text style={styles.scoreLabel}>Quick SQLite</Text>
+              </View>
+              <Text style={styles.scoreVs}>vs</Text>
+              <View style={styles.scoreItem}>
+                <Text style={[styles.scoreValue, {color: '#9B59B6'}]}>{opSqliteWins}</Text>
+                <Text style={styles.scoreLabel}>OP-SQLite</Text>
               </View>
             </View>
 
@@ -383,7 +452,7 @@ const BenchmarkScreen = ({
                     </Text>
                   </View>
                   <View style={styles.resultItem}>
-                    <Text style={[styles.resultLabel, {color: '#FF6B6B'}]}>SQLite</Text>
+                    <Text style={[styles.resultLabel, {color: '#FF6B6B'}]}>Quick SQLite</Text>
                     <Text
                       style={[
                         styles.resultValue,
@@ -391,6 +460,17 @@ const BenchmarkScreen = ({
                       ]}>
                       {result.sqlite?.toFixed(2)}ms
                       {result.winner === 'sqlite' && ' ✓'}
+                    </Text>
+                  </View>
+                  <View style={styles.resultItem}>
+                    <Text style={[styles.resultLabel, {color: '#9B59B6'}]}>OP-SQLite</Text>
+                    <Text
+                      style={[
+                        styles.resultValue,
+                        result.winner === 'opsqlite' && styles.resultWinner,
+                      ]}>
+                      {result.opSqlite?.toFixed(2)}ms
+                      {result.winner === 'opsqlite' && ' ✓'}
                     </Text>
                   </View>
                 </View>
@@ -402,16 +482,24 @@ const BenchmarkScreen = ({
         {/* Open Chat Buttons */}
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>Test Chat Screens</Text>
-          <View style={styles.chatButtons}>
+          <View style={styles.chatButtonsColumn}>
             <TouchableOpacity
-              style={[styles.chatButton, {backgroundColor: '#25D366'}]}
+              style={[styles.chatButtonFull, {backgroundColor: '#25D366'}]}
               onPress={onOpenWatermelonChat}>
               <Text style={styles.chatButtonText}>WatermelonDB Chat</Text>
+              <Text style={styles.chatButtonSubtext}>Built-in reactivity with observables</Text>
             </TouchableOpacity>
             <TouchableOpacity
-              style={[styles.chatButton, {backgroundColor: '#FF6B6B'}]}
+              style={[styles.chatButtonFull, {backgroundColor: '#FF6B6B'}]}
               onPress={onOpenSQLiteChat}>
-              <Text style={styles.chatButtonText}>SQLite Chat</Text>
+              <Text style={styles.chatButtonText}>Quick SQLite Chat</Text>
+              <Text style={styles.chatButtonSubtext}>Polling-based updates</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.chatButtonFull, {backgroundColor: '#9B59B6'}]}
+              onPress={onOpenOPSQLiteChat}>
+              <Text style={styles.chatButtonText}>OP-SQLite + Zustand Chat</Text>
+              <Text style={styles.chatButtonSubtext}>State management with selectors</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -420,30 +508,48 @@ const BenchmarkScreen = ({
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>Key Differences</Text>
           <View style={styles.comparisonTable}>
+            {/* Header row */}
+            <View style={styles.comparisonHeaderRow}>
+              <Text style={styles.comparisonFeatureHeader}>Feature</Text>
+              <Text style={[styles.comparisonValueHeader, {color: '#25D366'}]}>WM</Text>
+              <Text style={[styles.comparisonValueHeader, {color: '#FF6B6B'}]}>QS</Text>
+              <Text style={[styles.comparisonValueHeader, {color: '#9B59B6'}]}>OP</Text>
+            </View>
             <View style={styles.comparisonRow}>
               <Text style={styles.comparisonFeature}>Reactivity</Text>
-              <Text style={[styles.comparisonValue, {color: '#25D366'}]}>Built-in</Text>
+              <Text style={[styles.comparisonValue, {color: '#25D366'}]}>Observable</Text>
               <Text style={[styles.comparisonValue, {color: '#FF6B6B'}]}>Polling</Text>
+              <Text style={[styles.comparisonValue, {color: '#9B59B6'}]}>Zustand</Text>
             </View>
             <View style={styles.comparisonRow}>
-              <Text style={styles.comparisonFeature}>Lazy Loading</Text>
+              <Text style={styles.comparisonFeature}>Re-renders</Text>
               <Text style={[styles.comparisonValue, {color: '#25D366'}]}>Auto</Text>
               <Text style={[styles.comparisonValue, {color: '#FF6B6B'}]}>Manual</Text>
+              <Text style={[styles.comparisonValue, {color: '#9B59B6'}]}>Selective</Text>
             </View>
             <View style={styles.comparisonRow}>
-              <Text style={styles.comparisonFeature}>Query Builder</Text>
+              <Text style={styles.comparisonFeature}>Query</Text>
               <Text style={[styles.comparisonValue, {color: '#25D366'}]}>Type-safe</Text>
               <Text style={[styles.comparisonValue, {color: '#FF6B6B'}]}>Raw SQL</Text>
+              <Text style={[styles.comparisonValue, {color: '#9B59B6'}]}>Raw SQL</Text>
             </View>
             <View style={styles.comparisonRow}>
               <Text style={styles.comparisonFeature}>Migrations</Text>
               <Text style={[styles.comparisonValue, {color: '#25D366'}]}>Built-in</Text>
               <Text style={[styles.comparisonValue, {color: '#FF6B6B'}]}>Manual</Text>
+              <Text style={[styles.comparisonValue, {color: '#9B59B6'}]}>Manual</Text>
             </View>
             <View style={styles.comparisonRow}>
-              <Text style={styles.comparisonFeature}>Sync Support</Text>
+              <Text style={styles.comparisonFeature}>Sync</Text>
               <Text style={[styles.comparisonValue, {color: '#25D366'}]}>Built-in</Text>
               <Text style={[styles.comparisonValue, {color: '#FF6B6B'}]}>None</Text>
+              <Text style={[styles.comparisonValue, {color: '#9B59B6'}]}>None</Text>
+            </View>
+            <View style={styles.comparisonRow}>
+              <Text style={styles.comparisonFeature}>Bundle Size</Text>
+              <Text style={[styles.comparisonValue, {color: '#25D366'}]}>Larger</Text>
+              <Text style={[styles.comparisonValue, {color: '#FF6B6B'}]}>Small</Text>
+              <Text style={[styles.comparisonValue, {color: '#9B59B6'}]}>Small</Text>
             </View>
           </View>
         </View>
@@ -628,6 +734,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
   },
+  chatButtonsColumn: {
+    flexDirection: 'column',
+  },
   chatButton: {
     flex: 1,
     paddingVertical: 14,
@@ -635,15 +744,45 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginHorizontal: 4,
   },
+  chatButtonFull: {
+    paddingVertical: 14,
+    borderRadius: 8,
+    alignItems: 'center',
+    marginBottom: 10,
+  },
   chatButtonText: {
     color: '#FFFFFF',
     fontSize: 14,
     fontWeight: '600',
   },
+  chatButtonSubtext: {
+    color: 'rgba(255, 255, 255, 0.7)',
+    fontSize: 11,
+    marginTop: 2,
+  },
   comparisonTable: {
     backgroundColor: '#1F2C34',
     borderRadius: 8,
     padding: 16,
+  },
+  comparisonHeaderRow: {
+    flexDirection: 'row',
+    paddingVertical: 8,
+    borderBottomWidth: 2,
+    borderBottomColor: '#3A4A52',
+    marginBottom: 4,
+  },
+  comparisonFeatureHeader: {
+    flex: 1.5,
+    color: '#8696A0',
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  comparisonValueHeader: {
+    flex: 1,
+    fontSize: 11,
+    fontWeight: '600',
+    textAlign: 'center',
   },
   comparisonRow: {
     flexDirection: 'row',
@@ -652,13 +791,13 @@ const styles = StyleSheet.create({
     borderBottomColor: '#2A3942',
   },
   comparisonFeature: {
-    flex: 1,
+    flex: 1.5,
     color: '#FFFFFF',
-    fontSize: 13,
+    fontSize: 12,
   },
   comparisonValue: {
     flex: 1,
-    fontSize: 12,
+    fontSize: 10,
     textAlign: 'center',
   },
 });

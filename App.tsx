@@ -41,6 +41,9 @@ import {SeedResult} from './src/database/seed';
 import BenchmarkScreen from './src/BenchmarkScreen';
 import {ChatScreenSQLite, initDatabase as initSQLiteDatabase} from './src/sqlite';
 
+// OP-SQLite + Zustand imports
+import {ChatScreenOPSQLite, initOPSQLiteDatabase} from './src/opsqlite';
+
 // Benchmark test conversation ID
 const BENCHMARK_CONVERSATION_ID = 'benchmark-test-conversation';
 
@@ -50,6 +53,7 @@ type Screen =
   | {type: 'group'; conversationId: string; title: string; participantCount: number}
   | {type: 'benchmark'}
   | {type: 'sqlite-chat'}
+  | {type: 'opsqlite-chat'}
   | {type: 'watermelon-benchmark-chat'};
 
 function App() {
@@ -119,12 +123,14 @@ function AppContent() {
   };
 
   const handleOpenBenchmark = useCallback(async () => {
-    // Initialize SQLite database before opening benchmark
+    // Initialize SQLite databases before opening benchmark
     console.log('[App] Opening benchmark screen...');
     try {
-      console.log('[App] Initializing SQLite database...');
+      console.log('[App] Initializing SQLite databases...');
       await initSQLiteDatabase();
-      console.log('[App] SQLite initialized successfully');
+      console.log('[App] Quick SQLite initialized successfully');
+      initOPSQLiteDatabase();
+      console.log('[App] OP-SQLite initialized successfully');
       setCurrentScreen({type: 'benchmark'});
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : 'Unknown error';
@@ -236,6 +242,7 @@ function AppContent() {
           <BenchmarkScreen
             onOpenWatermelonChat={() => setCurrentScreen({type: 'watermelon-benchmark-chat'})}
             onOpenSQLiteChat={() => setCurrentScreen({type: 'sqlite-chat'})}
+            onOpenOPSQLiteChat={() => setCurrentScreen({type: 'opsqlite-chat'})}
             onBack={handleBackFromBenchmark}
           />
         );
@@ -243,7 +250,15 @@ function AppContent() {
         return (
           <ChatScreenSQLite
             conversationId={BENCHMARK_CONVERSATION_ID}
-            title="SQLite Benchmark"
+            title="Quick SQLite Benchmark"
+            onBack={() => setCurrentScreen({type: 'benchmark'})}
+          />
+        );
+      case 'opsqlite-chat':
+        return (
+          <ChatScreenOPSQLite
+            conversationId={BENCHMARK_CONVERSATION_ID}
+            title="OP-SQLite + Zustand"
             onBack={() => setCurrentScreen({type: 'benchmark'})}
           />
         );
